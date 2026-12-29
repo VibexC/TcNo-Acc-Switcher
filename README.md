@@ -1,6 +1,38 @@
 # TcNo Account Switcher - Hunt Integration
 
-**Unofficial build by VibexC.** Read [Hunt setup and backup behavior](HUNT-INTEGRATION.md) before switching accounts. See [third-party notices](THIRD_PARTY_NOTICES.md) and [GPLv3](LICENSE). Links in the original README below refer to upstream software.
+This unofficial fork by VibexC keeps separate **Hunt: Showdown 1896** settings for each Steam account. You can save the outgoing account’s profile and load the incoming account’s latest backup automatically.
+
+## What changed for Hunt players
+
+Close Hunt, then right-click a Steam account and choose **Manage → Game data → Hunt: Showdown 1896**.
+
+![Expanded Steam account menu showing Manage, Game data, Hunt: Showdown 1896 and all six profile actions](docs/hunt-profile-menu.png)
+
+*Menu preview rendered with sample data. The highlighted rows show the path to the Hunt commands.*
+
+| Menu action | What it does |
+| --- | --- |
+| **Backup userdata** | Save the current game settings to the selected account. The five newest backups are kept. |
+| **Load backup** | Choose a saved profile to replace the current game settings. |
+| **Override userdata** | Replace the selected account’s latest backup with the current settings. The live profile stays unchanged. |
+| **Import backup** | Add an existing backup folder to this account’s history. |
+| **Open backup folder** | Show this account’s backups in File Explorer. |
+| **Open userdata folder** | Show the live Hunt profile in File Explorer. |
+
+### Automatic switching
+
+In **Steam settings → Hunt: Showdown 1896**, you can independently turn on automatic backup at logout and automatic loading at login. **Both are enabled by default.** If the incoming account has no backup, the current game settings stay in place.
+
+Before switching for the first time, keep a separate copy of `actionmaps.xml`, `attributes.xml` and `profile.xml`. Use **Backup userdata** on the account that owns the current settings.
+
+### Other changes
+
+- Includes the [startup recovery fix](https://github.com/TCNOco/TcNo-Acc-Switcher/pull/589) for a damaged `Tray_Users.json` file.
+- Disables automatic replacement with the upstream executable. [GitHub Actions](https://github.com/VibexC/TcNo-Acc-Switcher-Hunt-Integration/actions/workflows/hunt.yml) tests the integration against upstream releases in a separate checkout.
+
+[Setup and build instructions](HUNT-INTEGRATION.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [GPLv3](LICENSE)
+
+The documentation and download links below belong to the original TcNo project.
 
 ## Original project documentation
 
