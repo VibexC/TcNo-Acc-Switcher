@@ -1,3 +1,4 @@
+// Modified by VibexC on 2026-12-29 for Hunt Integration.
 import { describe, expect, it, vi } from "vitest";
 import type { SharedMenuItems } from "../../components/PlatformAccountAdapter";
 import type { MenuItemDef } from "../../stores/contextMenu";
@@ -439,7 +440,7 @@ describe("Personal Game Data rows", () => {
   };
 
   const gameNames = (item: MenuItemDef): (string | undefined)[] =>
-    (item.children ?? []).filter((c) => c.type !== "search").map((c) => c.label);
+    (item.children ?? []).filter((c) => c.type !== "search" && c.type !== "separator").map((c) => c.label);
 
   it.each([
     ["Counter-Strike 2", "gamedata-730"],
@@ -453,11 +454,20 @@ describe("Personal Game Data rows", () => {
     expect(openSteamBrowser).toHaveBeenCalledWith(held, site);
   });
 
+  it("pins Hunt once with all six actions even without a Steam userdata folder", () => {
+    const menu = gameDataMenu(held, deps({ installedGames: [{appId: "594650", name: "Hunt"}] }));
+    expect(gameNames(menu)).toEqual(["Hunt: Showdown 1896"]);
+    expect(child(menu, "Hunt: Showdown 1896").children?.map(c => c.label)).toEqual([
+      "Backup userdata", "Load backup", "Override userdata", "Import backup",
+      "Open backup folder", "Open userdata folder",
+    ]);
+  });
+
   // The page belongs to Steam, not to userdata, so a game with no local files
   // and no backup still has one - but nothing else to offer.
   it("lists a game with a page even when it has no local data", () => {
     const menu = gameDataMenu(held, deps());
-    expect(gameNames(menu)).toEqual(["Counter-Strike 2", "Team Fortress 2", "Dota 2"]);
+    expect(gameNames(menu)).toEqual(["Hunt: Showdown 1896", "Counter-Strike 2", "Team Fortress 2", "Dota 2"]);
     expect((child(menu, "Dota 2").children ?? []).map((c) => c.label))
       .toEqual(["Context_Steam_PersonalGameData"]);
   });
@@ -468,10 +478,10 @@ describe("Personal Game Data rows", () => {
     ["the vault is locked", held, { steamGuardVaultUnlocked: false }],
     ["the build cannot browse", held, { openSteamBrowser: undefined }],
     ["the account is not held", account(), {}],
-  ] as const)("offers nothing when %s", (_label, acc, overrides) => {
+  ] as const)("keeps Hunt pinned when %s", (_label, acc, overrides) => {
     const menu = gameDataMenu(acc, deps(overrides));
-    // Down to the empty placeholder the submenu shows when it has no rows.
-    expect(menu.children?.map((c) => c.label)).toEqual(["Context_GameData_NoFolders"]);
+    // Hunt stores profiles outside Steam userdata.
+    expect(gameNames(menu)).toEqual(["Hunt: Showdown 1896"]);
   });
 
   // A game Steam has no page for is still listed only when it has local data.

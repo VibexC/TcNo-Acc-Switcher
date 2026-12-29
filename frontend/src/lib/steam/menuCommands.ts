@@ -1,3 +1,5 @@
+// Modified by VibexC on 2026-12-29 for Hunt Integration.
+import { huntAction } from "./huntProfiles";
 import { dismissToastById, pushToast } from "../../stores/toast";
 import { copyText } from "../clipboard";
 import { requestPlatformAccountsRefresh } from "../../stores/platformPage";
@@ -85,6 +87,7 @@ export function createSteamMenuCommands(acc: SteamAccountRow, deps: SteamMenuDep
   const loginName = (acc.accountName ?? "").trim();
 
   return {
+    hunt: (action: Parameters<typeof huntAction>[1]) => huntAction(acc, action),
     async loginAs(personaState: number): Promise<void> {
       try {
         await steamSwitchCoordinator.swapToAccount(rid, personaState, []);

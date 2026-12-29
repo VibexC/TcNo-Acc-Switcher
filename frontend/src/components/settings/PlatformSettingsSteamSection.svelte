@@ -1,3 +1,4 @@
+<!-- Modified by VibexC on 2026-12-29 for Hunt Integration. -->
 <script lang="ts">
   import { createEventDispatcher } from "svelte";
   import { get } from "svelte/store";
@@ -103,6 +104,33 @@
         {$t("ServerPicker_Button")}
       </button>
     {/if}
+  </div>
+</SettingsGroup>
+
+<SettingsGroup title="Hunt: Showdown 1896">
+  <div class="settings-grid">
+    <SettingsToggle
+      id="hunt-auto-backup"
+      checked={steamSettings.HuntAutoBackup}
+      label="Automatically back up Hunt userdata on logout"
+      tooltip="Save changed settings for the outgoing Steam account when logging out or switching in TcNo. Keeps five backups."
+      span={true}
+      on:change={() => {
+        steamSettings.HuntAutoBackup = !steamSettings.HuntAutoBackup;
+        dispatch("save");
+      }}
+    />
+    <SettingsToggle
+      id="hunt-auto-load"
+      checked={steamSettings.HuntAutoLoad}
+      label="Automatically load Hunt userdata on login"
+      tooltip="Apply the selected account’s latest backup before Steam starts. Without a backup, live settings stay unchanged."
+      span={true}
+      on:change={() => {
+        steamSettings.HuntAutoLoad = !steamSettings.HuntAutoLoad;
+        dispatch("save");
+      }}
+    />
   </div>
 </SettingsGroup>
 

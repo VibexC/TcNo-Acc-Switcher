@@ -1,3 +1,9 @@
+# TcNo Account Switcher - Hunt Integration
+
+**Unofficial build by VibexC.** Read [Hunt setup and backup behavior](HUNT-INTEGRATION.md) before switching accounts. See [third-party notices](THIRD_PARTY_NOTICES.md) and [GPLv3](LICENSE). Links in the original README below refer to upstream software.
+
+## Original project documentation
+
 
 <p align="center">
   <a href="https://tcno.co/">

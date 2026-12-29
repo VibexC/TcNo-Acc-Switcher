@@ -1,0 +1,28 @@
+/* Modified by VibexC on 2026-12-29 for Hunt Integration. */
+.hunt-profile-dialog {
+  box-sizing: border-box;
+  width: min(420px, 92vw);
+  margin: auto;
+  padding: 24px;
+  color: #eef2f8;
+  background: #1b2029;
+  border: 1px solid #444d5c;
+  border-radius: 14px;
+  box-shadow: 0 18px 70px #0008;
+  font: inherit;
+  overflow-wrap: anywhere;
+  color-scheme: dark;
+  --wails-draggable: no-drag;
+}
+.hunt-profile-dialog::backdrop { background: #060910aa; }
+.hunt-profile-dialog small { color: #8fc9fa; font-weight: 600; }
+.hunt-profile-dialog h2 { font-size: 21px; margin: 4px 0 18px; }
+.hunt-profile-dialog div { color: #abb7ca; font-size: 12px; }
+.hunt-profile-dialog aside { margin-top: 14px; padding: 10px 12px; background: #473522; color: #ffda9d; border-radius: 7px; }
+.hunt-profile-dialog p { margin: 16px 0; line-height: 1.5; color: #d3dae6; }
+.hunt-profile-dialog footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.hunt-profile-dialog button, .hunt-profile-dialog select { border: 1px solid #495467; padding: 9px 13px; font: inherit; background: #272f3b; color: inherit; border-radius: 7px; cursor: pointer; }
+.hunt-profile-dialog select { width: 100%; }
+.hunt-profile-dialog button:last-child { background: #9ed5ff; color: #101e2b; font-weight: 600; }
+.hunt-profile-dialog button:hover { filter: brightness(1.13); }
+

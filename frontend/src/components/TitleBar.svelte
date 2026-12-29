@@ -1,3 +1,4 @@
+<!-- Modified by VibexC on 2026-12-29 for Hunt Integration. -->
 <script lang="ts">
     import { route, navigateBackLikeButton } from '../stores/nav'
     import { t } from "../stores/i18n";
@@ -122,6 +123,7 @@
         <svg class="header_icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 264" fill-rule="evenodd" stroke-linejoin="round" stroke-miterlimit="2">
             <use href="img/TcNo_Logo_Flat.svg#logo"></use>
         </svg>
+        <span style="font-size:11px;white-space:nowrap;opacity:.8" title="Unofficial community build by VibexC">Hunt Integration</span>
         {#if showSteamTab}
             <button
                 type="button"

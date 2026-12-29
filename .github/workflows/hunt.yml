@@ -1,0 +1,182 @@
+name: Hunt integration
+on:
+  push:
+    branches: [hunt-integration]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Build the checked-in project or test the latest upstream release
+        type: choice
+        options: [current, latest]
+        default: current
+      draft:
+        description: Create an unpublished draft after all checks pass
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 4 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: hunt-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+          persist-credentials: false
+      - name: Resolve release and isolate the candidate
+        id: source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'schedule' -or $env:TARGET -eq 'latest') {
+            $tag = gh api repos/TCNOco/TcNo-Acc-Switcher/releases/latest --jq .tag_name
+            if ($LASTEXITCODE -or $tag -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Unexpected upstream tag' }
+            git -c core.autocrlf=false clone --depth 1 --branch $tag https://github.com/TCNOco/TcNo-Acc-Switcher.git candidate
+            if ($LASTEXITCODE) { throw 'Checkout failed' }
+            $commit = git -C candidate rev-parse HEAD
+            $patch = (Resolve-Path project/hunt.patch).Path
+            git -C candidate apply --check --ignore-space-change $patch
+            if ($LASTEXITCODE) { throw 'Hunt patch conflict. Review upstream changes.' }
+            git -C candidate apply --ignore-space-change $patch
+            if ($LASTEXITCODE) { throw 'Patch could not be applied' }
+            Copy-Item project/THIRD_PARTY_NOTICES.md,project/HUNT-INTEGRATION.md,project/hunt.patch candidate
+            "Upstream $tag ($commit) with patch from $env:GITHUB_SHA" | Set-Content candidate/BUILD-ORIGIN.txt
+          } else {
+            git clone --no-hardlinks project candidate
+            if ($LASTEXITCODE) { throw 'Local checkout failed' }
+            git -C candidate checkout --detach $env:GITHUB_SHA
+            if ($LASTEXITCODE) { throw 'Commit missing' }
+            "Local integration $env:GITHUB_SHA" | Set-Content candidate/BUILD-ORIGIN.txt
+          }
+          Get-Content candidate/BUILD-ORIGIN.txt | Add-Content $env:GITHUB_STEP_SUMMARY
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: candidate/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned tools and regenerate bindings
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          npm install -g pnpm@11.0.8
+          if ($LASTEXITCODE) { throw 'pnpm failed' }
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+          if ($LASTEXITCODE) { throw 'Wails failed' }
+          pnpm --dir frontend install --frozen-lockfile
+          if ($LASTEXITCODE) { throw 'Frontend dependencies failed' }
+          New-Item frontend/dist -ItemType Directory -Force | Out-Null
+          'temporary' | Set-Content frontend/dist/index.html
+          wails3 generate bindings -f '-tags production' -clean=true -ts .
+      - name: Test simulated accounts, rotation, rollback and menu entries
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          go test ./internal/tray -run TestLoadUsersRepairsTruncatedFile -count=1 -timeout 60s
+          if ($LASTEXITCODE) { throw 'Tray recovery test failed' }
+          go test ./internal/steam -run Hunt -count=1 -v
+          if ($LASTEXITCODE) { throw 'Hunt profile tests failed' }
+          pnpm --dir frontend exec vitest run src/lib/steam/contextMenuBuilder.test.ts
+          if ($LASTEXITCODE) { throw 'Menu tests failed' }
+          pnpm --dir frontend run build
+      - name: Validate the upstream license inventory
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          if (!(Test-Path LICENSE) -or !(Test-Path OPEN_SOURCE_LICENSES.txt)) { throw 'Upstream notices missing' }
+          if (!(Select-String -Path LICENSE -SimpleMatch 'GNU GENERAL PUBLIC LICENSE')) { throw 'Review changed license' }
+          if (!(Select-String -Path OPEN_SOURCE_LICENSES.txt -Pattern 'Components still missing license/notice text: 0\s*$')) { throw 'Review license gaps' }
+          foreach ($file in @('go.mod','go.sum','frontend/package.json','frontend/pnpm-lock.yaml')) {
+            if ((Get-FileHash $file).Hash -ne (Get-FileHash "../project/$file").Hash) {
+              "Dependency changes in $file. Review updated notices before publishing." | Add-Content $env:GITHUB_STEP_SUMMARY
+              python tools/collect_open_source_licenses.py --output REGENERATED-NOTICES.txt
+              if ($LASTEXITCODE -or !(Select-String -Path REGENERATED-NOTICES.txt -Pattern 'Components still missing license/notice text: 0\s*$')) { throw 'License refresh failed' }
+              break
+            }
+          }
+      - name: Compile x64 candidate
+        working-directory: candidate/build
+        shell: pwsh
+        run: |
+          wails3 generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -info windows/info.json -out ../wails_windows_amd64.syso
+          if ($LASTEXITCODE) { throw 'Resource build failed' }
+          Set-Location ..
+          New-Item ../out -ItemType Directory -Force | Out-Null
+          go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui" -o ../out/TcNo-Account-Switcher-Hunt-Integration.exe .
+      - name: Package source, executable, licenses and SHA256
+        shell: pwsh
+        run: |
+          Push-Location candidate
+          try {
+            python ../project/tools/hunt_licenses.py ../out/TcNo-Account-Switcher-Hunt-Integration.exe
+            if ($LASTEXITCODE) { throw 'Compiled Go module notices incomplete' }
+          } finally { Pop-Location }
+          Copy-Item candidate/GO-NOTICES.txt out
+          Copy-Item candidate/LICENSE,candidate/OPEN_SOURCE_LICENSES.txt,candidate/THIRD_PARTY_NOTICES.md,candidate/HUNT-INTEGRATION.md,candidate/BUILD-ORIGIN.txt out
+          if (Test-Path candidate/REGENERATED-NOTICES.txt) { Copy-Item candidate/REGENERATED-NOTICES.txt out }
+          Copy-Item project/tools/hunt_licenses.py candidate/tools/hunt_licenses.py -Force
+          git -C candidate add -f -- GO-NOTICES.txt tools/hunt_licenses.py
+          git -C candidate add -N -- internal/steam internal/tray frontend/src
+          git -C candidate add -u
+          if ($LASTEXITCODE) { throw "Unable to stage tracked files" }
+          git -C candidate add -f -- hunt.patch HUNT-INTEGRATION.md THIRD_PARTY_NOTICES.md BUILD-ORIGIN.txt
+          if ($LASTEXITCODE) { throw 'Source staging failed' }
+          $tree = git -C candidate write-tree
+          git -C candidate archive --format=zip -o ../out/Corresponding-source.zip $tree
+          if ($LASTEXITCODE) { throw 'Source archive failed' }
+          Compress-Archive -Path out/* -DestinationPath Hunt-Integration.zip
+          Move-Item Hunt-Integration.zip out
+          Get-ChildItem out -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content out/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hunt-Integration-${{ github.run_id }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+  report:
+    needs: verify
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - name: Report failed compatibility check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Hunt Integration compatibility check failed"
+          link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "$link"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$link"
+          fi
+  draft:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && inputs.draft && inputs.target == 'current' && github.ref == 'refs/heads/hunt-integration'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Hunt-Integration-${{ github.run_id }}
+          path: out
+      - name: Create a private draft for manual review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "hunt-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" out/* --draft --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --title "Hunt Integration test $GITHUB_RUN_NUMBER" --notes "Unpublished candidate. Review licenses, backups and restoration on Windows before publishing."

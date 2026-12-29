@@ -1,0 +1,1232 @@
+--- a/internal/app/gui.go
++++ b/internal/app/gui.go
+@@ -1,3 +1,4 @@
++// Modified by VibexC on 2026-12-29 for Hunt Integration.
+ package app
+ 
+ import (
+@@ -76,7 +77,7 @@
+ func mainWindowOptions(guiSettings platform.AppSettings, parsed cli.Parsed) application.WebviewWindowOptions {
+ 	winOpts := application.WebviewWindowOptions{
+ 		Name:      "main",
+-		Title:     "TcNo Account Switcher",
++		Title:     "TcNo Account Switcher - Hunt Integration",
+ 		MinWidth:  mainWindowMinWidth,
+ 		MinHeight: mainWindowMinHeight,
+ 		Mac: application.MacWindow{
+@@ -282,7 +283,9 @@
+ 
+ 	currentVersion := buildinfo.Version()
+ 
+-	if currentVersion != "" && !guiSettings.OfflineMode {
++	// Keep upstream releases from replacing the Hunt Integration build.
++	const automaticUpstreamUpdates = false
++	if automaticUpstreamUpdates && currentVersion != "" && !guiSettings.OfflineMode {
+ 		// v4.0.1-v4.0.6 clients cannot use these signatures (embedded key in
+ 		// the wrong format) nor apply updates at all (their swap helper died
+ 		// at the singleton check before main gained the early
+--- a/build/windows/info.json
++++ b/build/windows/info.json
+@@ -6,21 +6,21 @@
+ 		"0000": {
+ 			"ProductVersion": "4.0.10",
+ 			"CompanyName": "TroubleChute (Wesley Pyburn)",
+-			"FileDescription": "TcNo Account Switcher",
+-			"InternalName": "TcNo Account Switcher",
++			"FileDescription": "TcNo Account Switcher - Hunt Integration",
++			"InternalName": "TcNo Account Switcher - Hunt Integration",
+ 			"LegalCopyright": "TroubleChute (Wesley Pyburn) \u00a9 2026",
+-			"OriginalFilename": "TcNo Account Switcher.exe",
+-			"ProductName": "TcNo Account Switcher",
++			"OriginalFilename": "TcNo-Account-Switcher-Hunt-Integration.exe",
++			"ProductName": "TcNo Account Switcher - Hunt Integration",
+ 			"Comments": "A Super-fast account switcher for Steam, Battle.net, Epic Games, Origin, Riot, Ubisoft and many others!"
+ 		},
+ 		"0409": {
+ 			"ProductVersion": "4.0.10",
+ 			"CompanyName": "TroubleChute (Wesley Pyburn)",
+-			"FileDescription": "TcNo Account Switcher",
+-			"InternalName": "TcNo Account Switcher",
++			"FileDescription": "TcNo Account Switcher - Hunt Integration",
++			"InternalName": "TcNo Account Switcher - Hunt Integration",
+ 			"LegalCopyright": "TroubleChute (Wesley Pyburn) \u00a9 2026",
+-			"OriginalFilename": "TcNo Account Switcher.exe",
+-			"ProductName": "TcNo Account Switcher",
++			"OriginalFilename": "TcNo-Account-Switcher-Hunt-Integration.exe",
++			"ProductName": "TcNo Account Switcher - Hunt Integration",
+ 			"Comments": "A Super-fast account switcher for Steam, Battle.net, Epic Games, Origin, Riot, Ubisoft and many others!"
+ 		}
+ 	}
+--- a/build/config.yml
++++ b/build/config.yml
+@@ -6,7 +6,7 @@
+ # This information is used to generate the build assets.
+ info:
+   companyName: "TroubleChute (Wesley Pyburn)" # The name of the company
+-  productName: "TcNo Account Switcher" # The name of the application
++  productName: "TcNo Account Switcher - Hunt Integration" # The name of the application
+   productIdentifier: "co.tcno.acc-switcher" # The unique product identifier
+   description: "A Super-fast account switcher for Steam, Battle.net, Epic Games, Origin, Riot, Ubisoft and many others! " # The application description
+   copyright: "(c) 2026, TroubleChute (Wesley Pyburn)" # Copyright text
+--- a/frontend/src/components/TitleBar.svelte
++++ b/frontend/src/components/TitleBar.svelte
+@@ -1,3 +1,4 @@
++<!-- Modified by VibexC on 2026-12-29 for Hunt Integration. -->
+ <script lang="ts">
+     import { route, navigateBackLikeButton } from '../stores/nav'
+     import { t } from "../stores/i18n";
+@@ -122,6 +123,7 @@
+         <svg class="header_icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 264" fill-rule="evenodd" stroke-linejoin="round" stroke-miterlimit="2">
+             <use href="img/TcNo_Logo_Flat.svg#logo"></use>
+         </svg>
++        <span style="font-size:11px;white-space:nowrap;opacity:.8" title="Unofficial community build by VibexC">Hunt Integration</span>
+         {#if showSteamTab}
+             <button
+                 type="button"
+--- a/internal/steam/settings.go
++++ b/internal/steam/settings.go
+@@ -1,3 +1,4 @@
++// Modified by VibexC on 2026-12-29 for Hunt Integration.
+ package steam
+ 
+ import (
+@@ -17,6 +18,8 @@
+ 
+ // Settings adds Steam-only fields; shared options are embedded from platform.PlatformSettings.
+ type Settings struct {
++	HuntAutoBackup bool `json:"HuntAutoBackup"`
++	HuntAutoLoad   bool `json:"HuntAutoLoad"`
+ 	platform.PlatformSettings
+ 
+ 	FolderPath string `json:"FolderPath"`
+@@ -66,7 +69,7 @@
+ func defaultSettings() Settings {
+ 	ps := platform.DefaultPlatformSettings()
+ 	return Settings{
+-		PlatformSettings:     ps,
++		HuntAutoBackup: true, HuntAutoLoad: true, PlatformSettings: ps,
+ 		FolderPath:           defaultFolderPath(),
+ 		SteamShowVAC:         true,
+ 		SteamShowLimited:     true,
+--- a/internal/steam/switcher.go
++++ b/internal/steam/switcher.go
+@@ -1,3 +1,4 @@
++// Modified by VibexC on 2026-12-29 for Hunt Integration.
+ package steam
+ 
+ import (
+@@ -115,6 +116,17 @@
+ 		return err
+ 	}
+ 
++	var huntPlan *huntTransition
++	if st.HuntAutoBackup || st.HuntAutoLoad {
++		if !huntMu.TryLock() {
++			return fmt.Errorf("Another Hunt profile operation is in progress")
++		}
++		defer huntMu.Unlock()
++		huntPlan, err = prepareHuntSwitch(root, steamID64, st)
++		if err != nil {
++			return err
++		}
++	}
+ 	attempt.Next("close_steam")
+ 	platform.EmitActionBarStatusI18nPlatform("Status_ClosingPlatform", "Steam")
+ 	if err := winutil.ErrIfCannotKill(steamKillNames, winutil.ClosingMethod(st.ClosingMethod)); err != nil {
+@@ -130,7 +142,7 @@
+ 
+ 	attempt.Next("update_login")
+ 	platform.EmitActionBarStatusI18n("Status_ActionBar_UpdatingSteamLogin")
+-	if err := writeLoginUsersAndAutoLogin(root, steamID64, steamOfflineModeEnabled(st)); err != nil {
++	if err := huntPlan.commit(root, steamID64, func() error { return writeLoginUsersAndAutoLogin(root, steamID64, steamOfflineModeEnabled(st)) }); err != nil {
+ 		return err
+ 	}
+ 	attempt.Next("verify_login_file")
+--- /dev/null
++++ b/internal/steam/hunt_auto.go
+@@ -0,0 +1,174 @@
++// Modified by VibexC on 2026-12-29 for Hunt Integration.
++package steam
++
++import (
++	"bytes"
++	"errors"
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++
++	"TcNo-Acc-Switcher/internal/security"
++	"TcNo-Acc-Switcher/internal/winutil"
++)
++
++var errNoHuntProfile = errors.New("Hunt profile not found. Start Hunt once, close it and try again.")
++
++func huntClosed() error {
++	running, err := winutil.ProcessImageRunning([]string{"hunt.exe", "huntgame.exe", "huntshowdown.exe"})
++	if err != nil {
++		return err
++	}
++	if running {
++		return errors.New("Close Hunt: Showdown before switching Steam accounts or changing profiles")
++	}
++	return nil
++}
++
++type huntTransition struct {
++	live          string
++	before, after map[string][]byte
++}
++
++func sameHuntProfile(a, b map[string][]byte) bool {
++	for _, name := range huntFiles {
++		if !bytes.Equal(a[name], b[name]) {
++			return false
++		}
++	}
++	return true
++}
++
++// Read and validate before closing Steam. The empty target is a TcNo logout.
++func prepareHuntSwitch(root, target string, st Settings) (*huntTransition, error) {
++	live, err := huntLive()
++	if errors.Is(err, errNoHuntProfile) {
++		return nil, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	users, err := ParseLoginUsers(LoginUsersPath(root))
++	if err != nil && !os.IsNotExist(err) {
++		return nil, err
++	}
++	from := ActiveSessionSteamID64(users)
++	target = strings.TrimSpace(target)
++	if from == target {
++		return nil, nil
++	}
++	if err = huntClosed(); err != nil {
++		return nil, err
++	}
++	var out, in string
++	if st.HuntAutoBackup && from != "" {
++		out, err = huntAccount(from)
++		if err != nil {
++			return nil, err
++		}
++	}
++	if st.HuntAutoLoad && target != "" {
++		in, err = huntAccount(target)
++		if err != nil {
++			return nil, err
++		}
++	}
++	return planHuntSwitch(live, out, in)
++}
++
++func planHuntSwitch(live, out, in string) (*huntTransition, error) {
++	if out == "" && in == "" {
++		return nil, nil
++	}
++	if _, err := os.Stat(live); os.IsNotExist(err) {
++		return nil, nil
++	}
++	current, err := huntRead(live)
++	if err != nil {
++		return nil, fmt.Errorf("Hunt live profile: %w", err)
++	}
++	if out != "" {
++		list, err := huntList(out)
++		if err != nil {
++			return nil, err
++		}
++		var latest map[string][]byte
++		if len(list) > 0 {
++			latest, _ = huntRead(filepath.Join(out, list[0]))
++		}
++		if !sameHuntProfile(current, latest) {
++			if err := huntSave(out, current, false); err != nil {
++				return nil, fmt.Errorf("Hunt auto-backup failed: %w", err)
++			}
++		}
++	}
++	if in == "" {
++		return nil, nil
++	}
++	list, err := huntList(in)
++	if err != nil || len(list) == 0 {
++		return nil, err
++	}
++	next, err := huntRead(filepath.Join(in, list[0]))
++	if err != nil {
++		return nil, fmt.Errorf("Hunt backup cannot be loaded: %w", err)
++	}
++	if sameHuntProfile(current, next) {
++		return nil, nil
++	}
++	return &huntTransition{live, current, next}, nil
++}
++
++// Keep the outgoing profile in memory until the Steam selection is committed.
++func (h *huntTransition) apply(selectAccount func() error) error {
++	if h == nil {
++		return selectAccount()
++	}
++	current, err := huntRead(h.live)
++	if err != nil {
++		return err
++	}
++	if !sameHuntProfile(current, h.before) {
++		return errors.New("Hunt settings changed during the switch. Try again with Hunt closed")
++	}
++	if err = huntReplace(h.live, h.after, true); err != nil {
++		return fmt.Errorf("Hunt auto-load failed: %w", err)
++	}
++	if err = selectAccount(); err != nil {
++		if rollback := huntReplace(h.live, h.before, true); rollback != nil {
++			return fmt.Errorf("Steam switch failed: %w. Hunt rollback also failed: %v", err, rollback)
++		}
++		return err
++	}
++	return nil
++}
++
++func (h *huntTransition) commit(root, target string, selectAccount func() error) error {
++	if h == nil {
++		return selectAccount()
++	}
++	if err := security.RequireUnlocked(); err != nil {
++		return err
++	}
++	if err := huntClosed(); err != nil {
++		return err
++	}
++	var partial error
++	err := h.apply(func() error {
++		e := selectAccount()
++		// The Steam marker can have been written even if a later preference write failed.
++		if e != nil {
++			users, readErr := ParseLoginUsers(LoginUsersPath(root))
++			if readErr == nil && ActiveSessionSteamID64(users) == strings.TrimSpace(target) {
++				partial = e
++				return nil
++			}
++		}
++		return e
++	})
++	if err != nil {
++		return err
++	}
++	return partial
++}
+--- /dev/null
++++ b/internal/steam/hunt_auto_test.go
+@@ -0,0 +1,92 @@
++// Modified by VibexC on 2026-12-29 for Hunt Integration.
++package steam
++
++import (
++	"encoding/json"
++	"errors"
++	"path/filepath"
++	"testing"
++)
++
++func TestHuntProfilesAutoSwitch(t *testing.T) {
++	base := t.TempDir()
++	a, b, live := filepath.Join(base, "a"), filepath.Join(base, "b"), filepath.Join(base, "live")
++	save := func(path string, n int) {
++		t.Helper()
++		if err := huntSave(path, sampleHuntProfile(n), false); err != nil {
++			t.Fatal(err)
++		}
++	}
++	check := func(path string, n int) {
++		t.Helper()
++		f, err := huntRead(path)
++		if err != nil || !sameHuntProfile(f, sampleHuntProfile(n)) {
++			t.Fatal("wrong settings", n, err)
++		}
++	}
++	if err := huntReplace(live, sampleHuntProfile(1), true); err != nil {
++		t.Fatal(err)
++	}
++	save(b, 2)
++	save(b, 3)
++	ok := func() error { return nil }
++	swap := func(from, to string, cb func() error) error {
++		p, err := planHuntSwitch(live, from, to)
++		if err != nil {
++			return err
++		}
++		return p.apply(cb)
++	}
++	if err := swap(a, b, ok); err != nil {
++		t.Fatal(err)
++	}
++	check(live, 3)
++	list, err := huntList(a)
++	if err != nil || len(list) != 1 {
++		t.Fatal(list, err)
++	}
++	check(filepath.Join(a, list[0]), 1)
++	if err := swap(b, a, func() error { return errors.New("failed switch") }); err == nil {
++		t.Fatal("expected failure")
++	}
++	check(live, 3)
++	if err := swap(b, a, ok); err != nil {
++		t.Fatal(err)
++	}
++	check(live, 1)
++	l, _ := huntList(b)
++	if len(l) != 2 {
++		t.Fatal("duplicate snapshot")
++	}
++	if err := huntReplace(live, sampleHuntProfile(4), true); err != nil {
++		t.Fatal(err)
++	}
++	if err := swap(a, "", ok); err != nil {
++		t.Fatal(err)
++	}
++	list, _ = huntList(a)
++	if len(list) != 2 {
++		t.Fatal("logout backup missing")
++	}
++	check(filepath.Join(a, list[0]), 4)
++	if err := swap("", filepath.Join(base, "missing"), ok); err != nil {
++		t.Fatal(err)
++	}
++	check(live, 4)
++	if err := swap("", b, ok); err != nil {
++		t.Fatal(err)
++	}
++	check(live, 3)
++}
++func TestHuntProfilesSettings(t *testing.T) {
++	s := defaultSettings()
++	if err := json.Unmarshal([]byte(`{}`), &s); err != nil || !s.HuntAutoLoad || !s.HuntAutoBackup {
++		t.Fatal("upgrade defaults", err)
++	}
++	if err := json.Unmarshal([]byte(`{"HuntAutoLoad":false}`), &s); err != nil || s.HuntAutoLoad || !s.HuntAutoBackup {
++		t.Fatal("independent load", err)
++	}
++	if err := json.Unmarshal([]byte(`{"HuntAutoBackup":false,"HuntAutoLoad":true}`), &s); err != nil || !s.HuntAutoLoad || s.HuntAutoBackup {
++		t.Fatal("independent save", err)
++	}
++}
+--- /dev/null
++++ b/internal/steam/hunt_profiles.go
+@@ -0,0 +1,347 @@
++// Modified by VibexC on 2026-12-29 for Hunt Integration.
++package steam
++
++import (
++	"bytes"
++	"encoding/xml"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"regexp"
++	"sort"
++	"strings"
++	"sync"
++	"time"
++
++	"TcNo-Acc-Switcher/internal/paths"
++	"TcNo-Acc-Switcher/internal/platform"
++	"TcNo-Acc-Switcher/internal/security"
++	"TcNo-Acc-Switcher/internal/winutil"
++	"github.com/wailsapp/wails/v3/pkg/application"
++)
++
++var huntMu sync.Mutex
++var huntStamp = regexp.MustCompile(`^default_[0-9]{8}_[0-9]{6}_[0-9]{9}$`)
++var huntInstallRE = regexp.MustCompile(`(?i)"installdir"\s+"([^"]+)"`)
++var huntFiles = []string{"actionmaps.xml", "attributes.xml", "profile.xml"}
++
++func huntLive() (string, error) {
++	roots := steamRootCandidatesFn()
++	for _, env := range []string{"ProgramFiles(x86)", "ProgramFiles"} {
++		if base := os.Getenv(env); base != "" {
++			roots = append(roots, filepath.Join(base, "Steam"))
++		}
++	}
++	return huntFindProfile(roots)
++}
++
++func huntFindProfile(roots []string) (string, error) {
++	for _, root := range roots {
++		for _, apps := range steamAppsDirs(root) {
++			name := "Hunt Showdown 1896"
++			if data, err := os.ReadFile(filepath.Join(apps, "appmanifest_594650.acf")); err == nil {
++				if m := huntInstallRE.FindSubmatch(data); len(m) == 2 && filepath.IsLocal(string(m[1])) && filepath.Base(string(m[1])) == string(m[1]) {
++					name = string(m[1])
++				}
++			}
++			p := filepath.Join(apps, "common", name, "USER", "Profiles", "default")
++			if st, err := os.Stat(filepath.Dir(p)); err == nil && st.IsDir() {
++				return p, nil
++			}
++		}
++	}
++	return "", errNoHuntProfile
++}
++
++func huntAccount(id string) (string, error) {
++	if err := security.RequireUnlocked(); err != nil {
++		return "", err
++	}
++	f, err := FormatsFromID64(id)
++	if err != nil {
++		return "", err
++	}
++	root, err := paths.DataRoot()
++	if err != nil {
++		return "", err
++	}
++	return filepath.Join(root, "Backups", "Steam", f.ID32, "594650", "HuntProfiles"), nil
++}
++
++func huntList(root string) ([]string, error) {
++	names := []string{}
++	entries, err := os.ReadDir(root)
++	if os.IsNotExist(err) {
++		return names, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	for _, e := range entries {
++		if e.IsDir() && huntStamp.MatchString(e.Name()) {
++			names = append(names, e.Name())
++		}
++	}
++	sort.Sort(sort.Reverse(sort.StringSlice(names)))
++	return names, nil
++}
++
++func (s *SteamService) ListHuntProfiles(id string) ([]string, error) {
++	root, err := huntAccount(id)
++	if err != nil {
++		return nil, err
++	}
++	return huntList(root)
++}
++
++func huntRead(dir string) (map[string][]byte, error) {
++	st, err := os.Lstat(dir)
++	if err != nil {
++		return nil, err
++	}
++	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
++		return nil, errors.New("Choose a regular Hunt profile folder")
++	}
++	files := map[string][]byte{}
++	for _, name := range huntFiles {
++		p := filepath.Join(dir, name)
++		info, err := os.Lstat(p)
++		if err != nil {
++			return nil, fmt.Errorf("Choose a complete Hunt profile folder containing %s", name)
++		}
++		if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 32<<20 {
++			return nil, fmt.Errorf("Invalid profile file %s", name)
++		}
++		data, err := os.ReadFile(p)
++		if err != nil {
++			return nil, err
++		}
++		dec := xml.NewDecoder(bytes.NewReader(data))
++		roots, depth := 0, 0
++		for {
++			tok, err := dec.Token()
++			if err == io.EOF {
++				break
++			}
++			if err != nil {
++				return nil, fmt.Errorf("Cannot read %s as XML", name)
++			}
++			switch tok.(type) {
++			case xml.StartElement:
++				if depth == 0 {
++					roots++
++				}
++				depth++
++			case xml.EndElement:
++				depth--
++			}
++		}
++		if roots != 1 {
++			return nil, fmt.Errorf("Invalid XML in %s", name)
++		}
++		files[name] = data
++	}
++	return files, nil
++}
++
++// Stage on the destination volume. Keep the prior directory until the new one is in place.
++func huntReplace(dst string, files map[string][]byte, keepOthers bool) error {
++	parent := filepath.Dir(dst)
++	if err := os.MkdirAll(parent, 0700); err != nil {
++		return err
++	}
++	tmp, err := os.MkdirTemp(parent, ".hunt-stage-")
++	if err != nil {
++		return err
++	}
++	defer os.RemoveAll(tmp)
++	next := filepath.Join(tmp, "next")
++	if err = os.Mkdir(next, 0700); err != nil {
++		return err
++	}
++	st, err := os.Lstat(dst)
++	exists := err == nil
++	if err != nil && !os.IsNotExist(err) {
++		return err
++	}
++	if exists {
++		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
++			return errors.New("Unsafe Hunt destination")
++		}
++		entries, err := os.ReadDir(dst)
++		if err != nil {
++			return err
++		}
++		for _, e := range entries {
++			if !e.Type().IsRegular() {
++				return errors.New("Unexpected directory or link in Hunt profile. No changes made.")
++			}
++			if _, known := files[strings.ToLower(e.Name())]; known {
++				continue
++			}
++			if !keepOthers {
++				return errors.New("Backup contains extra files. Create a new backup instead.")
++			}
++			extra, readErr := os.ReadFile(filepath.Join(dst, e.Name()))
++			if readErr != nil {
++				return readErr
++			}
++			if err = os.WriteFile(filepath.Join(next, e.Name()), extra, 0600); err != nil {
++				return err
++			}
++		}
++	}
++	for _, n := range huntFiles {
++		if err = os.WriteFile(filepath.Join(next, n), files[n], 0600); err != nil {
++			return err
++		}
++	}
++	check, err := huntRead(next)
++	if err != nil {
++		return err
++	}
++	for _, n := range huntFiles {
++		if !bytes.Equal(check[n], files[n]) {
++			return errors.New("Hunt profile verification failed")
++		}
++	}
++	old := tmp + "-previous"
++	if exists {
++		if err = os.Rename(dst, old); err != nil {
++			return err
++		}
++	}
++	if err = os.Rename(next, dst); err != nil {
++		if exists {
++			if rollback := os.Rename(old, dst); rollback != nil {
++				return fmt.Errorf("Restore failed. Previous data remains at %s: %w", old, rollback)
++			}
++		}
++		return err
++	}
++	if exists {
++		if err = os.RemoveAll(old); err != nil {
++			return fmt.Errorf("Profile saved. Could not clear temporary folder: %w", err)
++		}
++	}
++	return nil
++}
++
++func huntSave(root string, files map[string][]byte, override bool) error {
++	names, err := huntList(root)
++	if err != nil {
++		return err
++	}
++	if override {
++		if len(names) == 0 {
++			return errors.New("No backup to override. Use Backup userdata first.")
++		}
++		return huntReplace(filepath.Join(root, names[0]), files, false)
++	}
++	key := time.Now().UTC().Format("default_20060102_150405.000000000")
++	key = strings.ReplaceAll(key, ".", "_")
++	if len(names) > 0 && key <= names[0] {
++		return errors.New("Check the system clock before saving a backup")
++	}
++	if err = huntReplace(filepath.Join(root, key), files, false); err != nil {
++		return err
++	}
++	if len(names) >= 5 {
++		for _, n := range names[4:] {
++			dir := filepath.Join(root, n)
++			contents, err := os.ReadDir(dir)
++			if err != nil {
++				return err
++			}
++			if len(contents) != 3 {
++				return errors.New("Backup saved. Older folder contains extra files and was retained.")
++			}
++			if _, err = huntRead(dir); err != nil {
++				return fmt.Errorf("Backup saved. Could not rotate older profile: %w", err)
++			}
++			if err = os.RemoveAll(dir); err != nil {
++				return err
++			}
++		}
++	}
++	return nil
++}
++
++func (s *SteamService) HuntProfileAction(id, action, key string) (bool, error) {
++	root, err := huntAccount(id)
++	if err != nil {
++		return false, err
++	}
++	if action == "folder" {
++		if err = os.MkdirAll(root, 0700); err != nil {
++			return false, err
++		}
++		return true, platform.OpenPathInFileManager(root)
++	}
++	if action == "live" {
++		live, err := huntLive()
++		if err != nil {
++			return false, err
++		}
++		return true, platform.OpenPathInFileManager(live)
++	}
++	if !huntMu.TryLock() {
++		return false, errors.New("Another Hunt profile operation is in progress")
++	}
++	defer huntMu.Unlock()
++	var src string
++	if action == "import" {
++		app := application.Get()
++		if app == nil {
++			return false, errors.New("Folder picker unavailable")
++		}
++		src, err = app.Dialog.OpenFile().SetTitle("Select a Hunt backup folder containing the three profile XML files").CanChooseDirectories(true).CanChooseFiles(false).PromptForSingleSelection()
++		if err != nil {
++			return false, err
++		}
++		if src == "" {
++			return false, nil
++		}
++	}
++	if err = security.RequireUnlocked(); err != nil {
++		return false, err
++	}
++	running, err := winutil.ProcessImageRunning([]string{"hunt.exe", "huntgame.exe", "huntshowdown.exe"})
++	if err != nil {
++		return false, err
++	}
++	if running {
++		return false, errors.New("Close Hunt: Showdown before changing profiles")
++	}
++	if action == "import" {
++		files, err := huntRead(src)
++		if err != nil {
++			return false, err
++		}
++		return true, huntSave(root, files, false)
++	}
++	live, err := huntLive()
++	if err != nil {
++		return false, err
++	}
++	switch action {
++	case "load":
++		if !huntStamp.MatchString(key) {
++			return false, errors.New("Select a valid Hunt backup")
++		}
++		files, err := huntRead(filepath.Join(root, key))
++		if err != nil {
++			return false, err
++		}
++		return true, huntReplace(live, files, true)
++	case "backup", "override":
++		files, err := huntRead(live)
++		if err != nil {
++			return false, err
++		}
++		return true, huntSave(root, files, action == "override")
++	}
++	return false, errors.New("Unknown Hunt action")
++}
+--- /dev/null
++++ b/internal/steam/hunt_profiles_test.go
+@@ -0,0 +1,114 @@
++// Modified by VibexC on 2026-12-29 for Hunt Integration.
++package steam
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func sampleHuntProfile(n int) map[string][]byte {
++	data := map[string][]byte{}
++	for _, name := range huntFiles {
++		data[name] = []byte(fmt.Sprintf("<settings version=%q/>", fmt.Sprint(n)))
++	}
++	return data
++}
++
++func TestHuntProfilesRotateAndOverride(t *testing.T) {
++	base := t.TempDir()
++	root := filepath.Join(base, "a")
++	other := filepath.Join(base, "b")
++	if err := huntSave(other, sampleHuntProfile(20), false); err != nil {
++		t.Fatal(err)
++	}
++	for i := 0; i < 7; i++ {
++		if err := huntSave(root, sampleHuntProfile(i), false); err != nil {
++			t.Fatal(err)
++		}
++	}
++	list, err := huntList(root)
++	if err != nil || len(list) != 5 {
++		t.Fatal(list, err)
++	}
++	if err = huntSave(root, sampleHuntProfile(99), true); err != nil {
++		t.Fatal(err)
++	}
++	check := func(dir string, n int) {
++		t.Helper()
++		got, err := huntRead(dir)
++		if err != nil {
++			t.Fatal(err)
++		}
++		for name, want := range sampleHuntProfile(n) {
++			if string(got[name]) != string(want) {
++				t.Fatalf("wrong version of %s", name)
++			}
++		}
++	}
++	check(filepath.Join(root, list[0]), 99)
++	check(filepath.Join(root, list[1]), 5)
++	check(filepath.Join(root, list[4]), 2)
++	b, err := huntList(other)
++	if err != nil || len(b) != 1 {
++		t.Fatal(err)
++	}
++	check(filepath.Join(other, b[0]), 20)
++	live := filepath.Join(base, "live")
++	if err = huntReplace(live, sampleHuntProfile(0), true); err != nil {
++		t.Fatal(err)
++	}
++	if err = os.WriteFile(filepath.Join(live, "extra.txt"), []byte("keep"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	chosen, err := huntRead(filepath.Join(root, list[2]))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = huntReplace(live, chosen, true); err != nil {
++		t.Fatal(err)
++	}
++	check(live, 4)
++	if data, err := os.ReadFile(filepath.Join(live, "extra.txt")); err != nil || string(data) != "keep" {
++		t.Fatal("unrelated file lost")
++	}
++	chosen["profile.xml"] = []byte("<broken>")
++	if err = huntReplace(live, chosen, true); err == nil {
++		t.Fatal("accepted invalid profile")
++	}
++	check(live, 4)
++}
++
++func TestHuntProfilesRejectIncomplete(t *testing.T) {
++	root := t.TempDir()
++	if _, err := huntRead(root); err == nil {
++		t.Fatal("accepted empty folder")
++	}
++	if err := huntSave(root, sampleHuntProfile(1), true); err == nil {
++		t.Fatal("overrode missing backup")
++	}
++	for _, bad := range []string{"../default", "default_20260101_000000_000000000/..", ".."} {
++		if huntStamp.MatchString(bad) {
++			t.Fatal(bad)
++		}
++	}
++}
++
++func TestHuntProfilesSecondLibrary(t *testing.T) {
++	root := t.TempDir()
++	lib := filepath.Join(t.TempDir(), "Second Library")
++	want := filepath.Join(lib, "steamapps", "common", "Hunt Showdown 1896", "USER", "Profiles", "default")
++	for _, p := range []string{filepath.Join(root, "steamapps"), want} {
++		if err := os.MkdirAll(p, 0700); err != nil {
++			t.Fatal(err)
++		}
++	}
++	vdf := fmt.Sprintf(`"libraryfolders" { "1" { "path" "%s" } }`, filepath.ToSlash(lib))
++	if err := os.WriteFile(filepath.Join(root, "steamapps", "libraryfolders.vdf"), []byte(vdf), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if got, err := huntFindProfile([]string{root}); err != nil || got != want {
++		t.Fatal(got, err)
++	}
++}
+--- a/frontend/src/components/settings/PlatformSettingsSteamSection.svelte
++++ b/frontend/src/components/settings/PlatformSettingsSteamSection.svelte
+@@ -1,3 +1,4 @@
++<!-- Modified by VibexC on 2026-12-29 for Hunt Integration. -->
+ <script lang="ts">
+   import { createEventDispatcher } from "svelte";
+   import { get } from "svelte/store";
+@@ -103,6 +104,33 @@
+         {$t("ServerPicker_Button")}
+       </button>
+     {/if}
++  </div>
++</SettingsGroup>
++
++<SettingsGroup title="Hunt: Showdown 1896">
++  <div class="settings-grid">
++    <SettingsToggle
++      id="hunt-auto-backup"
++      checked={steamSettings.HuntAutoBackup}
++      label="Automatically back up Hunt userdata on logout"
++      tooltip="Save changed settings for the outgoing Steam account when logging out or switching in TcNo. Keeps five backups."
++      span={true}
++      on:change={() => {
++        steamSettings.HuntAutoBackup = !steamSettings.HuntAutoBackup;
++        dispatch("save");
++      }}
++    />
++    <SettingsToggle
++      id="hunt-auto-load"
++      checked={steamSettings.HuntAutoLoad}
++      label="Automatically load Hunt userdata on login"
++      tooltip="Apply the selected account’s latest backup before Steam starts. Without a backup, live settings stay unchanged."
++      span={true}
++      on:change={() => {
++        steamSettings.HuntAutoLoad = !steamSettings.HuntAutoLoad;
++        dispatch("save");
++      }}
++    />
+   </div>
+ </SettingsGroup>
+ 
+--- /dev/null
++++ b/frontend/src/lib/steam/huntProfiles.ts
+@@ -0,0 +1,92 @@
++// Modified by VibexC on 2026-12-29 for Hunt Integration.
++import * as SteamService from "../../../bindings/TcNo-Acc-Switcher/internal/steam/steamservice.js";
++import { pushToast } from "../../stores/toast";
++import { formatWailsError } from "../formatWailsError";
++import type { SteamAccountRow } from "./types";
++import "./huntProfiles.css";
++
++const actions = {
++  backup: "Backup userdata",
++  load: "Load backup",
++  override: "Override userdata",
++  import: "Import backup",
++  folder: "Open backup folder",
++  live: "Open userdata folder",
++};
++type Action = keyof typeof actions;
++const notes = {
++  backup: "Save the current live Hunt settings to this account. Only the five most recent backups are kept.",
++  load: "Replace the live Hunt settings with the selected backup. Unsaved changes will be lost.",
++  override: "Replace this account’s latest backup with the current live Hunt settings. This does not change the live profile.",
++  import: "Choose an existing backup folder to add to this account. Only the five most recent backups are kept.",
++};
++
++function stamp(key: string) {
++  const [, date, time] = key.split("_");
++  return new Date(Date.UTC(+date.slice(0,4), +date.slice(4,6)-1, +date.slice(6), +time.slice(0,2), +time.slice(2,4), +time.slice(4))).toLocaleString();
++}
++
++function choose(acc: SteamAccountRow, action: keyof typeof notes, names: string[]): Promise<string | null> {
++  const dialog = document.createElement("dialog");
++  dialog.className = "hunt-profile-dialog";
++  const add = (tag: string, text: string) => {
++    const node = document.createElement(tag);
++    node.textContent = text;
++    dialog.append(node);
++    return node;
++  };
++  add("small", "Hunt: Showdown 1896");
++  add("h2", actions[action]);
++  dialog.setAttribute("aria-label", actions[action]);
++  add("strong", acc.displayName?.trim() || acc.personaName?.trim() || acc.accountName || acc.steamId64);
++  add("div", acc.steamId64);
++  if (!acc.currentSession) add("aside", "This Steam account is inactive. Continuing will not switch accounts.");
++  add("p", notes[action]);
++  const select = document.createElement("select");
++  if (action === "load") {
++    select.setAttribute("aria-label", "Backup date and time");
++    names.forEach((key, index) => select.add(new Option(stamp(key) + (index === 0 ? "  ·  Latest" : ""), key)));
++    dialog.append(select);
++  }
++  const footer = add("footer", "");
++  const cancel = document.createElement("button");
++  const apply = document.createElement("button");
++  cancel.textContent = "Cancel";
++  apply.textContent = action === "import" ? "Choose folder…" : actions[action];
++  footer.append(cancel, apply);
++  return new Promise((resolve) => {
++    cancel.onclick = () => dialog.close();
++    apply.onclick = () => dialog.close("apply");
++    dialog.onclose = () => {
++      dialog.remove();
++      resolve(dialog.returnValue === "apply" ? select.value : null);
++    };
++    document.body.append(dialog);
++    dialog.showModal();
++    (action === "load" ? select : cancel).focus();
++  });
++}
++
++export async function huntAction(acc: SteamAccountRow, action: Action) {
++  try {
++    let key = "";
++    if (action !== "folder" && action !== "live") {
++      const names = action === "load" || action === "override" ? await SteamService.ListHuntProfiles(acc.steamId64) : [];
++      if ((action === "load" || action === "override") && !names.length) {
++        throw new Error("No saved Hunt profiles for this account. Use Backup userdata or Import backup first.");
++      }
++      if (!acc.currentSession || action === "load" || action === "override") {
++        const picked = await choose(acc, action, names);
++        if (picked === null) return;
++        key = picked;
++      }
++    }
++    const done = await SteamService.HuntProfileAction(acc.steamId64, action, key);
++    if (!done || action === "folder" || action === "live") return;
++    const message = {backup: "Hunt userdata saved.", load: "Hunt backup loaded into the live profile.", override: "Latest Hunt backup replaced.", import: "Hunt backup imported."}[action];
++    pushToast({type: "success", message, duration: 5000});
++  } catch (e) {
++    pushToast({type: "error", message: formatWailsError(e), duration: 8000});
++  }
++}
++
+--- /dev/null
++++ b/frontend/src/lib/steam/huntProfiles.css
+@@ -0,0 +1,28 @@
++/* Modified by VibexC on 2026-12-29 for Hunt Integration. */
++.hunt-profile-dialog {
++  box-sizing: border-box;
++  width: min(420px, 92vw);
++  margin: auto;
++  padding: 24px;
++  color: #eef2f8;
++  background: #1b2029;
++  border: 1px solid #444d5c;
++  border-radius: 14px;
++  box-shadow: 0 18px 70px #0008;
++  font: inherit;
++  overflow-wrap: anywhere;
++  color-scheme: dark;
++  --wails-draggable: no-drag;
++}
++.hunt-profile-dialog::backdrop { background: #060910aa; }
++.hunt-profile-dialog small { color: #8fc9fa; font-weight: 600; }
++.hunt-profile-dialog h2 { font-size: 21px; margin: 4px 0 18px; }
++.hunt-profile-dialog div { color: #abb7ca; font-size: 12px; }
++.hunt-profile-dialog aside { margin-top: 14px; padding: 10px 12px; background: #473522; color: #ffda9d; border-radius: 7px; }
++.hunt-profile-dialog p { margin: 16px 0; line-height: 1.5; color: #d3dae6; }
++.hunt-profile-dialog footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
++.hunt-profile-dialog button, .hunt-profile-dialog select { border: 1px solid #495467; padding: 9px 13px; font: inherit; background: #272f3b; color: inherit; border-radius: 7px; cursor: pointer; }
++.hunt-profile-dialog select { width: 100%; }
++.hunt-profile-dialog button:last-child { background: #9ed5ff; color: #101e2b; font-weight: 600; }
++.hunt-profile-dialog button:hover { filter: brightness(1.13); }
++
+--- a/frontend/src/lib/steam/menuCommands.ts
++++ b/frontend/src/lib/steam/menuCommands.ts
+@@ -1,3 +1,5 @@
++// Modified by VibexC on 2026-12-29 for Hunt Integration.
++import { huntAction } from "./huntProfiles";
+ import { dismissToastById, pushToast } from "../../stores/toast";
+ import { copyText } from "../clipboard";
+ import { requestPlatformAccountsRefresh } from "../../stores/platformPage";
+@@ -85,6 +87,7 @@
+   const loginName = (acc.accountName ?? "").trim();
+ 
+   return {
++    hunt: (action: Parameters<typeof huntAction>[1]) => huntAction(acc, action),
+     async loginAs(personaState: number): Promise<void> {
+       try {
+         await steamSwitchCoordinator.swapToAccount(rid, personaState, []);
+--- a/frontend/src/lib/steam/contextMenuBuilder.ts
++++ b/frontend/src/lib/steam/contextMenuBuilder.ts
+@@ -1,3 +1,4 @@
++// Modified by VibexC on 2026-12-29 for Hunt Integration.
+ import { get } from "svelte/store";
+ import { t } from "../../stores/i18n";
+ import type { MenuItemDef } from "../../stores/contextMenu";
+@@ -91,6 +92,7 @@
+   const gameDataItems: MenuItemDef[] = [];
+   for (const g of installedGames) {
+     const aid = String(g.appId).trim();
++    if (aid === "594650") continue;
+     const hasUser = gsets?.userdata.has(aid) ?? false;
+     const hasBackup = gsets?.backup.has(aid) ?? false;
+     const gcpd = browse ? gameDataSite(aid) : undefined;
+@@ -132,10 +134,23 @@
+     gameDataItems.push({ label: g.name, children });
+   }
+ 
+-  const gameChildren: MenuItemDef[] =
+-    gameDataItems.length === 0
+-      ? [{ type: "item", label: tr("Context_GameData_NoFolders") }]
+-      : [{ type: "search", label: tr("Context_Search") }, ...gameDataItems];
++  const hunt: MenuItemDef = {
++    label: "Hunt: Showdown 1896",
++    children: [
++      { label: "Backup userdata", action: () => void commands.hunt("backup") },
++      { label: "Load backup", action: () => void commands.hunt("load") },
++      { label: "Override userdata", action: () => void commands.hunt("override") },
++      { label: "Import backup", action: () => void commands.hunt("import") },
++      { label: "Open backup folder", action: () => void commands.hunt("folder") },
++      { label: "Open userdata folder", action: () => void commands.hunt("live") },
++    ],
++  };
++  const gameChildren: MenuItemDef[] = [
++    { type: "search", label: tr("Context_Search") },
++    hunt,
++  ];
++  if (gameDataItems.length) gameChildren.push({ type: "separator" }, ...gameDataItems);
++
+ 
+   const launchChildren: MenuItemDef[] = [
+     { type: "search", label: tr("Context_Search") },
+--- a/frontend/src/lib/steam/contextMenuBuilder.test.ts
++++ b/frontend/src/lib/steam/contextMenuBuilder.test.ts
+@@ -1,3 +1,4 @@
++// Modified by VibexC on 2026-12-29 for Hunt Integration.
+ import { describe, expect, it, vi } from "vitest";
+ import type { SharedMenuItems } from "../../components/PlatformAccountAdapter";
+ import type { MenuItemDef } from "../../stores/contextMenu";
+@@ -439,7 +440,7 @@
+   };
+ 
+   const gameNames = (item: MenuItemDef): (string | undefined)[] =>
+-    (item.children ?? []).filter((c) => c.type !== "search").map((c) => c.label);
++    (item.children ?? []).filter((c) => c.type !== "search" && c.type !== "separator").map((c) => c.label);
+ 
+   it.each([
+     ["Counter-Strike 2", "gamedata-730"],
+@@ -453,11 +454,20 @@
+     expect(openSteamBrowser).toHaveBeenCalledWith(held, site);
+   });
+ 
++  it("pins Hunt once with all six actions even without a Steam userdata folder", () => {
++    const menu = gameDataMenu(held, deps({ installedGames: [{appId: "594650", name: "Hunt"}] }));
++    expect(gameNames(menu)).toEqual(["Hunt: Showdown 1896"]);
++    expect(child(menu, "Hunt: Showdown 1896").children?.map(c => c.label)).toEqual([
++      "Backup userdata", "Load backup", "Override userdata", "Import backup",
++      "Open backup folder", "Open userdata folder",
++    ]);
++  });
++
+   // The page belongs to Steam, not to userdata, so a game with no local files
+   // and no backup still has one - but nothing else to offer.
+   it("lists a game with a page even when it has no local data", () => {
+     const menu = gameDataMenu(held, deps());
+-    expect(gameNames(menu)).toEqual(["Counter-Strike 2", "Team Fortress 2", "Dota 2"]);
++    expect(gameNames(menu)).toEqual(["Hunt: Showdown 1896", "Counter-Strike 2", "Team Fortress 2", "Dota 2"]);
+     expect((child(menu, "Dota 2").children ?? []).map((c) => c.label))
+       .toEqual(["Context_Steam_PersonalGameData"]);
+   });
+@@ -468,10 +478,10 @@
+     ["the vault is locked", held, { steamGuardVaultUnlocked: false }],
+     ["the build cannot browse", held, { openSteamBrowser: undefined }],
+     ["the account is not held", account(), {}],
+-  ] as const)("offers nothing when %s", (_label, acc, overrides) => {
++  ] as const)("keeps Hunt pinned when %s", (_label, acc, overrides) => {
+     const menu = gameDataMenu(acc, deps(overrides));
+-    // Down to the empty placeholder the submenu shows when it has no rows.
+-    expect(menu.children?.map((c) => c.label)).toEqual(["Context_GameData_NoFolders"]);
++    // Hunt stores profiles outside Steam userdata.
++    expect(gameNames(menu)).toEqual(["Hunt: Showdown 1896"]);
+   });
+ 
+   // A game Steam has no page for is still listed only when it has local data.
+diff --git a/internal/tray/mru.go b/internal/tray/mru.go
+index 9378204..01fb145 100644
+--- a/internal/tray/mru.go
++++ b/internal/tray/mru.go
+@@ -61,7 +61,7 @@ func loadUsersUnlocked() (map[string][]TrayUser, error) {
+ 	if err := json.Unmarshal(data, &raw); err != nil {
+ 		recovered := recoverMalformedTrayUsers(data)
+ 		if len(recovered) > 0 {
+-			_ = saveUsers(recovered)
++			_ = saveUsersUnlocked(recovered)
+ 			return recovered, nil
+ 		}
+ 		return map[string][]TrayUser{}, nil
+@@ -164,6 +164,11 @@ func matchingBracketIndex(s string, open int) int {
+ func saveUsers(m map[string][]TrayUser) error {
+ 	trayUsersMu.Lock()
+ 	defer trayUsersMu.Unlock()
++	return saveUsersUnlocked(m)
++}
++
++// saveUsersUnlocked requires the caller to hold trayUsersMu.
++func saveUsersUnlocked(m map[string][]TrayUser) error {
+ 	p, err := trayUsersPath()
+ 	if err != nil {
+ 		return err
+diff --git a/internal/tray/mru_recovery_test.go b/internal/tray/mru_recovery_test.go
+new file mode 100644
+index 0000000..20edbbc
+--- /dev/null
++++ b/internal/tray/mru_recovery_test.go
+@@ -0,0 +1,40 @@
++package tray
++
++import (
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestLoadUsersRepairsTruncatedFile(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "Tray_Users.json")
++	old := testTrayUsersPath
++	testTrayUsersPath = path
++	t.Cleanup(func() { testTrayUsersPath = old })
++
++	// The final closing brace is missing, but the account is intact.
++	raw := []byte(`{"Demo":[{"Name":"Example","Arg":"+demo:1"}]`)
++	if err := os.WriteFile(path, raw, 0600); err != nil {
++		t.Fatal(err)
++	}
++	users, err := LoadUsers()
++	if err != nil {
++		t.Fatal(err)
++	}
++	want := TrayUser{Name: "Example", Arg: "+demo:1"}
++	if list := users["Demo"]; len(list) != 1 || list[0] != want {
++		t.Fatalf("recovered users = %v", users)
++	}
++	data, err := os.ReadFile(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var saved map[string][]TrayUser
++	if err := json.Unmarshal(data, &saved); err != nil {
++		t.Fatal(err)
++	}
++	if list := saved["Demo"]; len(list) != 1 || list[0] != want {
++		t.Fatalf("saved users = %v", saved)
++	}
++}

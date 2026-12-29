@@ -1,3 +1,4 @@
+// Modified by VibexC on 2026-12-29 for Hunt Integration.
 package steam
 
 import (
@@ -17,6 +18,8 @@ const settingsFileName = "SteamSettings.json"
 
 // Settings adds Steam-only fields; shared options are embedded from platform.PlatformSettings.
 type Settings struct {
+	HuntAutoBackup bool `json:"HuntAutoBackup"`
+	HuntAutoLoad   bool `json:"HuntAutoLoad"`
 	platform.PlatformSettings
 
 	FolderPath string `json:"FolderPath"`
@@ -66,7 +69,7 @@ type Settings struct {
 func defaultSettings() Settings {
 	ps := platform.DefaultPlatformSettings()
 	return Settings{
-		PlatformSettings:     ps,
+		HuntAutoBackup: true, HuntAutoLoad: true, PlatformSettings: ps,
 		FolderPath:           defaultFolderPath(),
 		SteamShowVAC:         true,
 		SteamShowLimited:     true,

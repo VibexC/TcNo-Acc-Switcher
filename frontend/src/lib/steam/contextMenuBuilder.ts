@@ -1,3 +1,4 @@
+// Modified by VibexC on 2026-12-29 for Hunt Integration.
 import { get } from "svelte/store";
 import { t } from "../../stores/i18n";
 import type { MenuItemDef } from "../../stores/contextMenu";
@@ -91,6 +92,7 @@ export function buildSteamExtraMenu(
   const gameDataItems: MenuItemDef[] = [];
   for (const g of installedGames) {
     const aid = String(g.appId).trim();
+    if (aid === "594650") continue;
     const hasUser = gsets?.userdata.has(aid) ?? false;
     const hasBackup = gsets?.backup.has(aid) ?? false;
     const gcpd = browse ? gameDataSite(aid) : undefined;
@@ -132,10 +134,23 @@ export function buildSteamExtraMenu(
     gameDataItems.push({ label: g.name, children });
   }
 
-  const gameChildren: MenuItemDef[] =
-    gameDataItems.length === 0
-      ? [{ type: "item", label: tr("Context_GameData_NoFolders") }]
-      : [{ type: "search", label: tr("Context_Search") }, ...gameDataItems];
+  const hunt: MenuItemDef = {
+    label: "Hunt: Showdown 1896",
+    children: [
+      { label: "Backup userdata", action: () => void commands.hunt("backup") },
+      { label: "Load backup", action: () => void commands.hunt("load") },
+      { label: "Override userdata", action: () => void commands.hunt("override") },
+      { label: "Import backup", action: () => void commands.hunt("import") },
+      { label: "Open backup folder", action: () => void commands.hunt("folder") },
+      { label: "Open userdata folder", action: () => void commands.hunt("live") },
+    ],
+  };
+  const gameChildren: MenuItemDef[] = [
+    { type: "search", label: tr("Context_Search") },
+    hunt,
+  ];
+  if (gameDataItems.length) gameChildren.push({ type: "separator" }, ...gameDataItems);
+
 
   const launchChildren: MenuItemDef[] = [
     { type: "search", label: tr("Context_Search") },

@@ -1,3 +1,4 @@
+// Modified by VibexC on 2026-12-29 for Hunt Integration.
 package steam
 
 import (
@@ -115,6 +116,17 @@ func SwapToAccount(steamID64 string, personaState int, extraLaunchArgs []string)
 		return err
 	}
 
+	var huntPlan *huntTransition
+	if st.HuntAutoBackup || st.HuntAutoLoad {
+		if !huntMu.TryLock() {
+			return fmt.Errorf("Another Hunt profile operation is in progress")
+		}
+		defer huntMu.Unlock()
+		huntPlan, err = prepareHuntSwitch(root, steamID64, st)
+		if err != nil {
+			return err
+		}
+	}
 	attempt.Next("close_steam")
 	platform.EmitActionBarStatusI18nPlatform("Status_ClosingPlatform", "Steam")
 	if err := winutil.ErrIfCannotKill(steamKillNames, winutil.ClosingMethod(st.ClosingMethod)); err != nil {
@@ -130,7 +142,7 @@ func SwapToAccount(steamID64 string, personaState int, extraLaunchArgs []string)
 
 	attempt.Next("update_login")
 	platform.EmitActionBarStatusI18n("Status_ActionBar_UpdatingSteamLogin")
-	if err := writeLoginUsersAndAutoLogin(root, steamID64, steamOfflineModeEnabled(st)); err != nil {
+	if err := huntPlan.commit(root, steamID64, func() error { return writeLoginUsersAndAutoLogin(root, steamID64, steamOfflineModeEnabled(st)) }); err != nil {
 		return err
 	}
 	attempt.Next("verify_login_file")

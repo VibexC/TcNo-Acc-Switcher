@@ -1,3 +1,4 @@
+// Modified by VibexC on 2026-12-29 for Hunt Integration.
 package app
 
 import (
@@ -76,7 +77,7 @@ const (
 func mainWindowOptions(guiSettings platform.AppSettings, parsed cli.Parsed) application.WebviewWindowOptions {
 	winOpts := application.WebviewWindowOptions{
 		Name:      "main",
-		Title:     "TcNo Account Switcher",
+		Title:     "TcNo Account Switcher - Hunt Integration",
 		MinWidth:  mainWindowMinWidth,
 		MinHeight: mainWindowMinHeight,
 		Mac: application.MacWindow{
@@ -282,7 +283,9 @@ func RunGUI(params RunGUIParams) {
 
 	currentVersion := buildinfo.Version()
 
-	if currentVersion != "" && !guiSettings.OfflineMode {
+	// Keep upstream releases from replacing the Hunt Integration build.
+	const automaticUpstreamUpdates = false
+	if automaticUpstreamUpdates && currentVersion != "" && !guiSettings.OfflineMode {
 		// v4.0.1-v4.0.6 clients cannot use these signatures (embedded key in
 		// the wrong format) nor apply updates at all (their swap helper died
 		// at the singleton check before main gained the early
@@ -302,9 +305,6 @@ func RunGUI(params RunGUIParams) {
 				wailsApp.Logger.Error("updater: init", "error", err)
 			} else {
 				platform.EnableAutoRestartAfterUpdate(wailsApp)
-				if parsed.ResumeUpdate && runtime.GOOS == "windows" && winutil.IsProcessElevated() {
-					platform.ResumeUpdateOnStartup(wailsApp)
-				}
 			}
 		}
 

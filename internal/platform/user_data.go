@@ -78,15 +78,9 @@ func InitDataPaths(exeDir string) error {
 	if err != nil {
 		return err
 	}
-	changed, err := applyStatsInstallerPreference(&s)
-	if err != nil {
+	if changed, err := applyStatsInstallerPreference(&s); err != nil {
 		return err
-	}
-	// Second, so a choice made in the current installer wins over a C# leftover.
-	if applyInstallerOptions(exeDir, &s) {
-		changed = true
-	}
-	if changed {
+	} else if changed {
 		if err := saveSettingsAtomic(exeDir, s); err != nil {
 			return err
 		}
