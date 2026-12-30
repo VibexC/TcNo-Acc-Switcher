@@ -21,11 +21,46 @@ concurrency:
   group: hunt-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      tag: ${{ steps.plan.outputs.tag }}
+      commit: ${{ steps.plan.outputs.commit }}
+    steps:
+      - name: Resolve stable upstream once and skip already released schedules
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$TARGET" == latest ]]; then
+            upstream=TCNOco/TcNo-Acc-Switcher
+            tag=$(gh api repos/$upstream/releases/latest --jq 'select(.draft==false and .prerelease==false) | .tag_name')
+            [[ "$tag" =~ ^v?[0-9]+[.][0-9]+[.][0-9]+$ ]]
+            sha=$(gh api "repos/$upstream/commits/$tag" --jq .sha)
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "commit=$sha" >> "$GITHUB_OUTPUT"
+            echo "Stable upstream $tag ($sha)" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+              tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft==false) | .tag_name')
+              if grep -Fxq "hunt-$tag" <<< "$tags"; then
+                echo "Already published. Use manual latest for a fresh test." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
   verify:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           path: project
           persist-credentials: false
@@ -33,15 +68,15 @@ jobs:
         id: source
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
-          TARGET: ${{ inputs.target }}
+          UPSTREAM_TAG: ${{ needs.check.outputs.tag }}
+          EXPECTED: ${{ needs.check.outputs.commit }}
         run: |
-          if ($env:GITHUB_EVENT_NAME -eq 'schedule' -or $env:TARGET -eq 'latest') {
-            $tag = gh api repos/TCNOco/TcNo-Acc-Switcher/releases/latest --jq .tag_name
-            if ($LASTEXITCODE -or $tag -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Unexpected upstream tag' }
+          if ($env:UPSTREAM_TAG) {
+            $tag = $env:UPSTREAM_TAG
             git -c core.autocrlf=false clone --depth 1 --branch $tag https://github.com/TCNOco/TcNo-Acc-Switcher.git candidate
             if ($LASTEXITCODE) { throw 'Checkout failed' }
             $commit = git -C candidate rev-parse HEAD
+            if ($LASTEXITCODE -or $commit -ne $env:EXPECTED) { throw "Upstream tag moved" }
             $patch = (Resolve-Path project/hunt.patch).Path
             git -C candidate apply --check --ignore-space-change $patch
             if ($LASTEXITCODE) { throw 'Hunt patch conflict. Review upstream changes.' }
@@ -57,24 +92,42 @@ jobs:
             "Local integration $env:GITHUB_SHA" | Set-Content candidate/BUILD-ORIGIN.txt
           }
           Get-Content candidate/BUILD-ORIGIN.txt | Add-Content $env:GITHUB_STEP_SUMMARY
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: candidate/go.mod
-          cache: false
-      - uses: actions/setup-node@v4
+          cache: true
+          cache-dependency-path: candidate/go.sum
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Install pinned tools and regenerate bindings
-        working-directory: candidate
+      - name: Configure pinned pnpm
         shell: pwsh
         run: |
           npm install -g pnpm@11.0.8
           if ($LASTEXITCODE) { throw 'pnpm failed' }
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
-          if ($LASTEXITCODE) { throw 'Wails failed' }
+          "PNPM_STORE=$(pnpm store path --silent)" >> $env:GITHUB_ENV
+          if ($LASTEXITCODE) { throw 'pnpm store unavailable' }
+          "GOBIN=$env:RUNNER_TEMP\wails-bin" >> $env:GITHUB_ENV
+          "$env:RUNNER_TEMP\wails-bin" >> $env:GITHUB_PATH
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: pnpm-11.0.8-win-${{ hashFiles('candidate/frontend/pnpm-lock.yaml') }}
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.GOBIN }}
+          key: wails3-win-amd64-3.2.0-${{ hashFiles('candidate/go.mod') }}
+      - name: Install pinned tools and regenerate bindings
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          if (!(Test-Path "$env:GOBIN\wails3.exe")) {
+            go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+            if ($LASTEXITCODE) { throw 'Wails failed' }
+          }
           pnpm --dir frontend install --frozen-lockfile
           if ($LASTEXITCODE) { throw 'Frontend dependencies failed' }
           New-Item frontend/dist -ItemType Directory -Force | Out-Null
@@ -115,6 +168,21 @@ jobs:
           Set-Location ..
           New-Item ../out -ItemType Directory -Force | Out-Null
           go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui" -o ../out/TcNo-Account-Switcher-Hunt-Integration.exe .
+      - name: Verify the executable opens a window
+        shell: pwsh
+        run: |
+          $p = Start-Process (Resolve-Path out/*.exe).Path -WorkingDirectory (Resolve-Path out).Path -PassThru
+          try {
+            for ($i=0; $i -lt 45; $i++) {
+              Start-Sleep 1
+              $p.Refresh()
+              if ($p.HasExited) { throw "Application exited on startup" }
+              if ($p.MainWindowHandle -ne 0 -and $p.Responding) { break }
+            }
+            if ($p.MainWindowHandle -eq 0 -or !$p.Responding) { throw 'No responsive window' }
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
       - name: Package source, executable, licenses and SHA256
         shell: pwsh
         run: |
@@ -139,14 +207,15 @@ jobs:
           Compress-Archive -Path out/* -DestinationPath Hunt-Integration.zip
           Move-Item Hunt-Integration.zip out
           Get-ChildItem out -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content out/SHA256SUMS.txt -Encoding ascii
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Hunt-Integration-${{ github.run_id }}
           path: out/
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
   report:
-    needs: verify
+    needs: [check, verify, publish, draft]
     if: failure()
     runs-on: ubuntu-latest
     permissions:
@@ -172,7 +241,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Hunt-Integration-${{ github.run_id }}
           path: out
@@ -180,3 +249,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "hunt-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" out/* --draft --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --title "Hunt Integration test $GITHUB_RUN_NUMBER" --notes "Unpublished candidate. Review licenses, backups and restoration on Windows before publishing."
+
+  publish:
+    needs: [check, verify]
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/hunt-integration' && needs.verify.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Hunt-Integration-${{ github.run_id }}
+          path: out
+      - name: Verify checksums and publish a new stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM: ${{ needs.check.outputs.tag }}
+          EXPECTED: ${{ needs.check.outputs.commit }}
+        run: |
+          set -euo pipefail
+          (cd out && sha256sum --check SHA256SUMS.txt)
+          test -s out/Corresponding-source.zip
+          test -s out/Hunt-Integration.zip
+          test ! -f out/REGENERATED-NOTICES.txt || { echo "Dependency changes require notice review"; exit 1; }
+          repo=TCNOco/TcNo-Acc-Switcher
+          [[ "$(gh api repos/$repo/releases/latest --jq .tag_name)" == "$UPSTREAM" ]]
+          [[ "$(gh api repos/$repo/commits/$UPSTREAM --jq .sha)" == "$EXPECTED" ]]
+          tag="hunt-$UPSTREAM"
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$tag" <<< "$tags"; then echo "Release or draft already exists" && exit 1; fi
+          gh release create "$tag" out/* --draft --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --title "Hunt Integration $UPSTREAM" --notes "Built from upstream $UPSTREAM ($EXPECTED) with integration $GITHUB_SHA. Use Corresponding-source.zip for the patched source."
+          gh release edit "$tag" --draft=false --repo "$GITHUB_REPOSITORY"
